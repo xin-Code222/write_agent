@@ -30,7 +30,7 @@ from write_agent.models import (
 from write_agent.observability import bind_entities, emit_obs_event, obs_scope
 from write_agent.services.review_service import get_review_service
 from write_agent.services.rewrite_service import get_rewrite_service
-
+from write_agent.security.input_guard import check_prompt_injection
 logger = get_logger(__name__)
 settings = get_settings()
 engine = create_engine(settings.database_url, echo=False)
@@ -145,6 +145,13 @@ class WorkflowJobService:
     ) -> tuple[WorkflowJob, bool]:
         with obs_scope("SVC.WORKFLOW.JOB.CREATE", "WORKFLOW_NODE"):
             normalized_source = self._normalize_source(source_article)
+            guard_result = check_prompt_injection(normalized_source)
+            if guard_result["blocked"]:
+                raise ValueError(
+                    "输入疑似包含 Prompt Injection 风险，已拦截。"
+                    f" risk_level={guard_result['risk_level']}, "
+                    f"score={guard_result['score']}"
+                )
             if not normalized_source:
                 raise ValueError("请输入文章内容")
             idem_key = (

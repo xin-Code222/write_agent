@@ -6,7 +6,8 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-
+from fastapi import HTTPException
+from write_agent.security.semantic_consistency import evaluate_rewrite_safety
 from write_agent.observability import (
     attach_obs_meta,
     bind_entities,
@@ -15,7 +16,7 @@ from write_agent.observability import (
 )
 from write_agent.services.rewrite_service import get_rewrite_service
 from write_agent.services.material_service import get_material_service
-
+from write_agent.security.input_guard import check_prompt_injection
 router = APIRouter(prefix="/rewrites", tags=["文章改写"])
 
 # 服务实例
@@ -88,7 +89,17 @@ async def create_rewrite(request: CreateRewriteRequest):
         try:
             if not request.source_article:
                 raise HTTPException(status_code=400, detail="请输入文章内容")
-
+            guard_result = check_prompt_injection(request.source_article)
+            if guard_result["blocked"]:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": "输入疑似包含 Prompt Injection 风险，已拦截。",
+                        "risk_level": guard_result["risk_level"],
+                        "score": guard_result["score"],
+                        "matched_patterns": guard_result["matched_patterns"],
+                    },
+                )
             if request.target_words < 100 or request.target_words > 10000:
                 raise HTTPException(status_code=400, detail="目标字数应在 100-10000 之间")
 
@@ -276,3 +287,31 @@ async def get_rewrite(rewrite_id: int):
         status=record.status,
         created_at=record.created_at.isoformat(),
     )
+@router.get("/{rewrite_id:int}/safety")
+async def get_rewrite_safety(rewrite_id: int):
+    """
+    对某条改写记录进行安全评测：
+    - 检查改写结果是否偏离原文
+    - 检查是否出现主题漂移
+    - 检查是否存在提示词泄露风险
+    - 判断是否需要人工复核
+    """
+    record = rewrite_service.get_rewrite(rewrite_id)
+
+    if not record:
+        raise HTTPException(status_code=404, detail=f"改写记录不存在: {rewrite_id}")
+
+    if not record.final_content or not record.final_content.strip():
+        raise HTTPException(status_code=400, detail="改写结果为空，无法进行安全评测")
+
+    result = evaluate_rewrite_safety(
+        source=record.source_article,
+        output=record.final_content,
+    )
+
+    return {
+        "rewrite_id": rewrite_id,
+        "source_length": len(record.source_article or ""),
+        "output_length": len(record.final_content or ""),
+        **result,
+    }

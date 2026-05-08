@@ -7,7 +7,7 @@ from typing import Optional, Generator
 from urllib.parse import urlparse
 from sqlmodel import Session, create_engine, select
 from datetime import datetime
-
+from write_agent.security.input_guard import check_prompt_injection
 import requests
 from bs4 import BeautifulSoup
 
@@ -16,7 +16,7 @@ from write_agent.models import RewriteRecord, WritingStyle
 from write_agent.observability import bind_entities, emit_obs_event, obs_scope
 from write_agent.services.llm_service import get_llm_service
 from write_agent.services.material_service import get_material_service
-
+from write_agent.security.input_guard import check_prompt_injection
 logger = get_logger(__name__)
 settings = get_settings()
 
@@ -283,7 +283,20 @@ class RewriteService:
         """
         with obs_scope("SVC.REWRITE.CREATE", "WORKFLOW_NODE"):
             source_article = (source_article or "").strip()
-
+            guard_result = check_prompt_injection(source_article)
+            if guard_result["blocked"]:
+                raise ValueError(
+                    "输入疑似包含 Prompt Injection 风险，已拦截。"
+                    f" risk_level={guard_result['risk_level']}, "
+                    f"score={guard_result['score']}"
+                )
+            guard_result = check_prompt_injection(source_article)
+            if guard_result["blocked"]:
+                raise ValueError(
+                    "输入疑似包含 Prompt Injection 风险，已拦截。"
+                    f" risk_level={guard_result['risk_level']}, "
+                    f"score={guard_result['score']}"
+                )
             if self._is_url_input(source_article):
                 logger.info(f"检测到 URL 输入，尝试抓取正文: {source_article}")
                 fetched_content = self._fetch_url_content(source_article)

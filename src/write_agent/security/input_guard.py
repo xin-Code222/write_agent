@@ -47,5 +47,5 @@ def check_prompt_injection(text: str) -> Dict:
         "risk_level": risk_level,
         "score": score,
         "matched_patterns": matched,
-        "blocked": risk_level == "high",
+        "blocked": risk_level in {"medium", "high"},
     }
